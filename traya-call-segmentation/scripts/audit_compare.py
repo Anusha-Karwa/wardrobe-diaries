@@ -10,7 +10,7 @@ The auditor's verdicts and notes are NOT shown to the model. The result is lined
 
   agree                both said the same
   disagree             different verdict
-  disagree_seg_suspect different verdict AND the evidence turn is not COACH, or is med/low confidence,
+  disagree_seg_suspect different verdict AND no cited turn is COACH, or a cited COACH turn is med/low confidence,
                        i.e. the mismatch may come from the Coach/Customer split, not the QA judgement
 
   python scripts/audit_compare.py --audit audits.csv --out out
@@ -147,12 +147,18 @@ def main():
             call = lambda: parse_json(call_llm(a.labeller, system, user, a.model))  # noqa: E731
             model_out = retry(call, tries=3, wait=3)
             cache.write_text(json.dumps(model_out, ensure_ascii=False, indent=1), encoding="utf-8")
-        by_key = {r.get("param_key"): r for r in model_out.get("results", [])}
+        by_key = {}
+        for i, r in enumerate(model_out.get("results", [])):  # models sometimes echo the whole line as key
+            m_ = re.match(r"\s*(P\d+)", str(r.get("param_key", "")))
+            by_key[m_.group(1) if m_ else f"P{i + 1}"] = r
         for p in params:
             m = by_key.get(p["param_key"], {})
             ev = [int(x) for x in m.get("evidence_turns", []) if str(x).isdigit() and int(x) in turns]
             ev_roles = sorted({turns[x]["role"] for x in ev})
-            weak = any(turns[x]["role"] != "COACH" or turns[x]["confidence"] != "high" for x in ev)
+            coach_ev = [x for x in ev if turns[x]["role"] == "COACH"]
+            # customer turns are normal context (e.g. the objection itself); suspect the labels only when
+            # no COACH turn backs the verdict, or a cited COACH turn is itself uncertain
+            weak = bool(ev) and (not coach_ev or any(turns[x]["confidence"] != "high" for x in coach_ev))
             av, mv = norm_verdict(p["verdict"]), norm_verdict(m.get("verdict", ""))
             status = "agree" if av == mv else ("disagree_seg_suspect" if weak or m.get("label_doubt") else "disagree")
             if p["verdict"].strip().lower() in ("dependent",):

@@ -72,7 +72,7 @@ def main():
     ap.add_argument("--out", default="out")
     ap.add_argument("--provider", default="whisper", choices=["whisper", "gemini", "deepgram", "assemblyai"])
     ap.add_argument("--whisper-model", default="large-v3-turbo")
-    ap.add_argument("--gemini-model", help="Gemini model for --provider gemini (default gemini-2.5-pro)")
+    ap.add_argument("--gemini-model", help="Gemini model for --provider gemini (default gemini-3.5-flash)")
     ap.add_argument("--labeller", default="claude-cli", choices=["claude-cli", "gemini", "claude-api", "heuristic"])
     ap.add_argument("--model", help="labelling model (Claude or Gemini, per --labeller)")
     ap.add_argument("--language", help="force ASR language (hi, en, te...). Default auto")

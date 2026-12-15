@@ -1,101 +1,74 @@
-"""Gemini helpers: audio transcription with speaker separation, and text generation for labelling.
+"""Gemini helpers (OpenAI-compatible endpoint): audio transcription with speaker separation, and text
+generation for labelling.
 
-Key: env GEMINI_API_KEY, sent in the x-goog-api-key header. In a Claude Code cloud session where the
+Key: env GEMINI_API_KEY, sent as "Authorization: Bearer <key>". In a Claude Code cloud session where the
 key is saved as a network secret for generativelanguage.googleapis.com, leave GEMINI_API_KEY unset:
-the proxy adds the key.
+the proxy adds it.
+
+Audio is cut into chunks (default 15 min) with ffmpeg, sent inline as mono 16 kHz mp3, and the
+timestamps are shifted back onto the full recording.
 """
 from __future__ import annotations
 
+import base64
 import json
-import mimetypes
 import os
 import re
+import subprocess
 import sys
-import time
+import tempfile
 from pathlib import Path
 
 import requests
 
-BASE = "https://generativelanguage.googleapis.com"
+URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 TIMEOUT = 900
-DEFAULT_TRANSCRIBE_MODEL = "gemini-2.5-pro"
-DEFAULT_LABEL_MODEL = "gemini-2.5-pro"
+DEFAULT_TRANSCRIBE_MODEL = "gemini-3.5-flash"
+DEFAULT_LABEL_MODEL = "gemini-3.5-flash"
+CHUNK_S = 15 * 60
 
 
 def _headers() -> dict:
-    # Placeholder when the key is injected by a proxy (cloud session network secret).
-    return {"x-goog-api-key": os.environ.get("GEMINI_API_KEY") or "proxy-injected"}
+    # Placeholder when the key is injected by the proxy (cloud session network secret).
+    return {"Authorization": f"Bearer {os.environ.get('GEMINI_API_KEY') or 'proxy-injected'}",
+            "Content-Type": "application/json"}
 
 
-def _check(r: requests.Response) -> requests.Response:
+def chat(model: str, content, system: str | None = None, json_out: bool = True) -> str:
+    msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": content}]
+    body = {"model": model, "messages": msgs, "temperature": 0}
+    if json_out:
+        body["response_format"] = {"type": "json_object"}
+    r = requests.post(URL, headers=_headers(), json=body, timeout=TIMEOUT)
     if r.status_code >= 400:
         raise RuntimeError(f"Gemini {r.status_code}: {r.text[:600]}")
-    return r
-
-
-def upload(path: str) -> dict:
-    """Upload a file with the Files API (resumable) and wait until it is ACTIVE."""
-    p = Path(path)
-    mime = {".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg",
-            ".opus": "audio/ogg", ".flac": "audio/flac", ".aac": "audio/aac", ".webm": "audio/webm"}.get(
-        p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or "audio/mp4"
-    size = p.stat().st_size
-    start = _check(requests.post(
-        f"{BASE}/upload/v1beta/files", timeout=60,
-        headers={**_headers(), "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start",
-                 "X-Goog-Upload-Header-Content-Length": str(size), "X-Goog-Upload-Header-Content-Type": mime,
-                 "Content-Type": "application/json"},
-        json={"file": {"display_name": p.name}}))
-    url = start.headers["X-Goog-Upload-URL"]
-    with open(p, "rb") as f:
-        info = _check(requests.post(url, data=f, timeout=TIMEOUT, headers={
-            **_headers(), "Content-Length": str(size), "X-Goog-Upload-Offset": "0",
-            "X-Goog-Upload-Command": "upload, finalize"})).json()["file"]
-    while info.get("state") == "PROCESSING":
-        time.sleep(5)
-        info = _check(requests.get(f"{BASE}/v1beta/{info['name']}", headers=_headers(), timeout=60)).json()
-    if info.get("state") != "ACTIVE":
-        raise RuntimeError(f"Gemini file upload failed: {info}")
-    return info
-
-
-def generate(model: str, parts: list[dict], system: str | None = None, json_out: bool = True,
-             max_tokens: int = 65536) -> str:
-    body: dict = {"contents": [{"role": "user", "parts": parts}],
-                  "generationConfig": {"temperature": 0, "maxOutputTokens": max_tokens}}
-    if json_out:
-        body["generationConfig"]["responseMimeType"] = "application/json"
-    if system:
-        body["systemInstruction"] = {"parts": [{"text": system}]}
-    r = _check(requests.post(f"{BASE}/v1beta/models/{model}:generateContent", headers=_headers(),
-                             json=body, timeout=TIMEOUT)).json()
-    cand = (r.get("candidates") or [{}])[0]
-    text = "".join(p.get("text", "") for p in cand.get("content", {}).get("parts", []) if not p.get("thought"))
+    ch = r.json()["choices"][0]
+    if ch.get("finish_reason") == "length":
+        print("  warning: Gemini output hit the token limit; text may be cut off", file=sys.stderr)
+    text = ch["message"].get("content") or ""
     if not text:
-        raise RuntimeError(f"Gemini returned no text (finishReason={cand.get('finishReason')}): {str(r)[:400]}")
-    if cand.get("finishReason") == "MAX_TOKENS":
-        print("  warning: Gemini output hit the token limit; the end of the call may be missing", file=sys.stderr)
+        raise RuntimeError(f"Gemini returned no text: {str(r.json())[:400]}")
     return text
 
 
 def call_gemini(system: str, user: str, model: str | None) -> str:
     """Text labeller with the same signature as call_claude_api / call_claude_cli."""
-    return generate(model or DEFAULT_LABEL_MODEL, [{"text": user}], system=system)
+    return chat(model or DEFAULT_LABEL_MODEL, user, system=system)
 
 
-TRANSCRIBE_PROMPT = """Transcribe this recording of an in-store Traya hair-loss consultation in India
+TRANSCRIBE_PROMPT = """Transcribe this audio from an in-store Traya hair-loss consultation in India
 (a Traya hair coach with a walk-in customer; sometimes a companion, receptionist or a phone call).
 
 - Verbatim, every word, including short replies ("haan ji", "acha", "hmm okay"). Do not summarise,
-  translate or clean up. Skip nothing, including the end of the recording.
+  translate or clean up. Skip nothing, including the very end.
 - Write Hindi and other Indian languages in Roman script (Hinglish as spoken: "aapko kab se hair fall
   ho raha hai"), English words in English.
 - Start a new item at every change of speaker. Split long monologues at sentence ends, ~30 s max.
-- speaker: S1, S2, S3... by voice, consistent through the whole recording (same voice = same label).
-- start / end: time from the start of the recording, "MM:SS" (or "H:MM:SS").
+- speaker: S1, S2, S3... by voice, consistent through the audio (same voice = same label).
+- start / end: timestamps from the start of THIS audio clip as "MM:SS" (e.g. "01:07").
 - Mark unintelligible words as [inaudible].
 
-Return ONLY a JSON array: [{"start":"00:03","end":"00:07","speaker":"S1","text":"..."}, ...]"""
+Return ONLY JSON: {"utterances": [{"start": "00:03", "end": "00:07", "speaker": "S1", "text": "..."}]}"""
 
 
 def _secs(t) -> float:
@@ -107,21 +80,44 @@ def _secs(t) -> float:
     return s
 
 
-def gemini_transcribe(file: str, model: str | None = None, language: str | None = None) -> dict:
+def _duration(file: str) -> float:
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file],
+                         capture_output=True, text=True, check=True).stdout
+    return float(out.strip())
+
+
+def gemini_transcribe(file: str, model: str | None = None, language: str | None = None,
+                      chunk_s: int = CHUNK_S) -> dict:
     model = model or DEFAULT_TRANSCRIBE_MODEL
-    print(f"  gemini: uploading {Path(file).name}", file=sys.stderr)
-    f = upload(file)
+    dur = _duration(file)
     prompt = TRANSCRIBE_PROMPT + (f"\nMain language: {language}." if language else "")
-    print(f"  gemini: transcribing with {model}", file=sys.stderr)
-    text = generate(model, [{"file_data": {"mime_type": f["mimeType"], "file_uri": f["uri"]}},
-                            {"text": prompt}])
-    m = re.search(r"\[.*\]", text, re.S)
-    items = json.loads(m.group(0) if m else text)
-    try:  # free the uploaded audio (Files API deletes it after 48 h anyway)
-        requests.delete(f"{BASE}/v1beta/{f['name']}", headers=_headers(), timeout=30)
-    except requests.RequestException:
-        pass
-    return {"model": model, "file": f.get("name"), "utterances": items}
+    items, chunks = [], []
+    with tempfile.TemporaryDirectory() as tmp:
+        t0 = 0.0
+        while t0 < dur - 0.5:
+            mp3 = Path(tmp) / f"c{int(t0)}.mp3"
+            subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", str(t0), "-t", str(chunk_s),
+                            "-i", file, "-ac", "1", "-ar", "16000", "-b:a", "32k", str(mp3)], check=True)
+            b64 = base64.b64encode(mp3.read_bytes()).decode()
+            print(f"  gemini ({model}): transcribing {t0/60:.0f}-{min(dur, t0+chunk_s)/60:.0f} min", file=sys.stderr)
+            text = chat(model, [{"type": "text", "text": prompt},
+                                {"type": "input_audio", "input_audio": {"data": b64, "format": "mp3"}}])
+            m = re.search(r"\{.*\}", text, re.S)
+            got = json.loads(m.group(0) if m else text).get("utterances", [])
+            clip = min(chunk_s, dur - t0)
+            last = max([_secs(u.get("end", 0)) for u in got] + [0.0])
+            scale = clip / last if last > clip * 1.05 else 1.0  # timestamps overshot the clip: rescale
+            if scale != 1.0:
+                print(f"  warning: Gemini timestamps ran past the clip end; rescaled x{scale:.2f}", file=sys.stderr)
+            for u in got:  # shift onto the full recording; speakers are per chunk (hint only)
+                u["start"] = round(min(_secs(u.get("start", 0)) * scale, clip) + t0, 2)
+                u["end"] = round(min(_secs(u.get("end", 0)) * scale, clip) + t0, 2)
+                if t0:
+                    u["speaker"] = f"{u.get('speaker', 'S?')}@{int(t0 // 60)}m"
+            items += got
+            chunks.append({"offset_s": t0, "utterances": len(got)})
+            t0 += chunk_s
+    return {"model": model, "duration": dur, "chunks": chunks, "utterances": items}
 
 
 def gemini_to_segments(d: dict) -> list[dict]:
@@ -129,6 +125,6 @@ def gemini_to_segments(d: dict) -> list[dict]:
     for u in d["utterances"]:
         text = " ".join(str(u.get("text", "")).split())
         if text:
-            out.append({"id": len(out) + 1, "start": _secs(u.get("start", 0)), "end": _secs(u.get("end", 0)),
+            out.append({"id": len(out) + 1, "start": float(u["start"]), "end": float(u["end"]),
                         "asr_speaker": str(u.get("speaker") or "S?"), "text": text})
     return out

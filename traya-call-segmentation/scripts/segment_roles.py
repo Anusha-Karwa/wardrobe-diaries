@@ -4,7 +4,7 @@ splitting ASR segments that contain a turn change, then merge into turns.
 Labellers (--labeller):
   claude-api  Anthropic API (env ANTHROPIC_API_KEY). Model via --model (default claude-sonnet-5-5).
   claude-cli  Claude Code in headless mode (`claude -p`), uses your Claude Code login. No API key needed.
-  gemini      Gemini API (env GEMINI_API_KEY or proxy). Model via --model (default gemini-2.5-pro).
+  gemini      Gemini API (env GEMINI_API_KEY or proxy). Model via --model (default gemini-3.5-flash).
   heuristic   Keyword baseline, no LLM. Only for smoke tests; do not use for QA.
 
 Usage:

@@ -1,7 +1,7 @@
 """Transcribe a Convin recording (signed R2 URL or local .m4a) with speaker diarization.
 
 Providers (pick with --provider):
-  gemini      Gemini (audio upload, speaker-separated JSON). Env GEMINI_API_KEY or proxy. --gemini-model
+  gemini      Gemini (inline audio chunks, speaker-separated JSON). Env GEMINI_API_KEY or proxy. --gemini-model
   whisper     Local faster-whisper (no API key, no diarization). --whisper-model large-v3-turbo by default.
   deepgram    Deepgram nova-3, language=multi (Hindi-English code-switching), diarize. Env: DEEPGRAM_API_KEY
   assemblyai  AssemblyAI with speaker_labels + language detection.            Env: ASSEMBLYAI_API_KEY
@@ -157,7 +157,7 @@ def transcribe(provider: str, call_id: str, out: Path, url: str | None = None, f
         from gemini import gemini_to_segments, gemini_transcribe
         raw = retry(lambda: gemini_transcribe(file, gemini_model, language), tries=2, wait=10)
         norm = {"call_id": call_id, "source": f"gemini:{raw['model']}", "language": language,
-                "duration_s": None, "segments": gemini_to_segments(raw)}
+                "duration_s": raw["duration"], "segments": gemini_to_segments(raw)}
     elif provider == "whisper":
         if url and not file:  # local model needs the audio on disk
             file = str(download(url, out / "recorded_media.m4a"))
@@ -196,7 +196,7 @@ if __name__ == "__main__":
     ap.add_argument("--whisper-model", default="large-v3-turbo",
                     help="faster-whisper model: large-v3-turbo (default), large-v3, medium, small")
     ap.add_argument("--whisper-prompt", help="Override the Romanised-Hinglish initial prompt")
-    ap.add_argument("--gemini-model", help="default gemini-2.5-pro")
+    ap.add_argument("--gemini-model", help="default gemini-3.5-flash")
     a = ap.parse_args()
     transcribe(a.provider, a.call_id, Path(a.out), a.url, a.file, a.language, a.whisper_model, a.whisper_prompt,
                a.gemini_model)

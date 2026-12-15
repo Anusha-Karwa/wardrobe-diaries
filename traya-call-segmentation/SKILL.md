@@ -36,7 +36,7 @@ pip install -r requirements.txt      # + ffmpeg on PATH
 #          --labeller claude-cli (uses your Claude Code login)
 # Gemini: --provider gemini (transcribe + speaker separation) and/or --labeller gemini.
 #   Key in env GEMINI_API_KEY, or in a cloud session as a network secret for
-#   generativelanguage.googleapis.com sent in the x-goog-api-key header (not Authorization: Bearer).
+#   generativelanguage.googleapis.com sent as Authorization: Bearer (uses the OpenAI-compatible endpoint).
 # Optional: export DEEPGRAM_API_KEY / ASSEMBLYAI_API_KEY (better diarization), ANTHROPIC_API_KEY (--labeller claude-api)
 ```
 
@@ -53,13 +53,17 @@ recording(s) --run_batch.py--> out/<call_id>/segmented.txt|csv|json + review.csv
 ```
 
 1. **Segment.** Input is a recording file, a folder of recordings, signed URLs, or the manifest CSV.
+   **Recommended: Gemini** (`--provider gemini`): verbatim Romanised Hinglish, real speaker separation
+   (S1/S2 by voice), timestamps within ~1 s. In testing it beat local Whisper, which dropped lines,
+   mixed Devanagari in and cannot tell voices apart. Use Whisper only when no Gemini key is available.
    ```bash
+   python scripts/run_batch.py --audio recordings/ --out out --provider gemini --labeller gemini   # recommended
    python scripts/run_batch.py --audio recordings/ --out out                 # call ID = digits in filename
    python scripts/run_batch.py --audio 6373416.m4a --out out --coach "Priyanka Rathod"
    python scripts/run_batch.py --url "<signed url>" --out out
    python scripts/run_batch.py --manifest calls.csv --out out                # recordings-links sheet export
    python scripts/run_batch.py --audio recordings/ --out out --provider gemini --labeller gemini   # all Gemini
-   # --provider gemini|deepgram|assemblyai  --gemini-model gemini-2.5-pro   --whisper-model large-v3|medium   --language hi
+   # --provider gemini|deepgram|assemblyai  --gemini-model gemini-3.5-flash   --whisper-model large-v3|medium   --language hi
    # --only 6373416   --force (redo all)   --relabel (keep transcript, redo labels after a prompt change)
    ```
    Existing LeadVision transcript (no audio needed):
