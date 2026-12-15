@@ -127,19 +127,24 @@ def write_segmented(result: dict, outdir: Path) -> None:
     turns = result["turns"]
     with open(outdir / "segmented.csv", "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
-        w.writerow(["call_id", "turn", "start", "end", "role", "text", "confidence", "asr_speaker",
+        w.writerow(["call_id", "turn", "start", "end", "section", "role", "text", "confidence", "asr_speaker",
                     "source_segment_ids", "was_split"])
         for t in turns:
-            w.writerow([result["call_id"], t["turn"], mmss(t["start"]), mmss(t["end"]), t["role"], t["text"],
+            w.writerow([result["call_id"], t["turn"], mmss(t["start"]), mmss(t["end"]), t.get("section", ""),
+                        t["role"], t["text"],
                         t["confidence"], t["asr_speaker"], ";".join(map(str, t["segment_ids"])), t["was_split"]])
     lines = [f"Call {result['call_id']} | coach: {result['meta'].get('coach') or '?'} | "
              f"labelled by {result['labeller']} | prompt {result['prompt_version']}", ""]
+    section = None
     for t in turns:
+        if t.get("section") and t["section"] != section:
+            section = t["section"]
+            lines += ([] if lines[-1] == "" else [""]) + [f"=== {section} ==="]
         flag = "" if t["confidence"] == "high" else f"  [{t['confidence']}]"
         lines.append(f"[{mmss(t['start'])}] {t['role']}: {t['text']}{flag}")
     (outdir / "segmented.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-REVIEW_COLS = ["call_id", "turn", "start", "end", "predicted_role", "confidence", "text",
+REVIEW_COLS = ["call_id", "turn", "start", "end", "section", "predicted_role", "confidence", "text",
                "auditor_role", "auditor_comment"]
 
 def write_review(res: dict, path: Path) -> None:
@@ -148,7 +153,8 @@ def write_review(res: dict, path: Path) -> None:
         w = csv.writer(f)
         w.writerow(REVIEW_COLS)
         for t in res["turns"]:
-            w.writerow([res["call_id"], t["turn"], mmss(t["start"]), mmss(t["end"]), t["role"], t["confidence"],
+            w.writerow([res["call_id"], t["turn"], mmss(t["start"]), mmss(t["end"]), t.get("section", ""),
+                        t["role"], t["confidence"],
                         t["text"], "", ""])
 
 def retry(fn, tries=3, wait=5):

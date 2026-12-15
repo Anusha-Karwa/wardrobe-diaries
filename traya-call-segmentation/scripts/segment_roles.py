@@ -24,6 +24,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from common import mmss, normalise_any, retry, write_review, write_segmented  # noqa: E402
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "segmentation_prompt.md"
+# Built from the In-Store Auto-QA Framework xlsx by build_framework_reference.py; appended when present.
+FRAMEWORK_PATH = PROMPT_PATH.parent / "framework_reference.md"
 ROLES = {"COACH", "CUSTOMER", "COMPANION", "OTHER_STAFF", "PHONE", "UNCLEAR"}
 CHUNK = 60        # segments labelled per LLM call
 CONTEXT = 8       # previously labelled segments shown for continuity
@@ -131,6 +133,8 @@ def validate(label: dict | None, seg: dict) -> tuple[list[dict], str, bool]:
 def segment(transcript: dict, labeller: str, model: str | None, meta: dict) -> dict:
     segs = transcript["segments"]
     system = PROMPT_PATH.read_text(encoding="utf-8")
+    if FRAMEWORK_PATH.exists():
+        system += "\n\n" + FRAMEWORK_PATH.read_text(encoding="utf-8")
     prompt_version = re.search(r"\((S-v[\w.]+)\)", system).group(1) if "(S-v" in system else "?"
     ctx: dict = {}
     labelled: list[dict] = []   # flat list of parts with timing
@@ -148,6 +152,8 @@ def segment(transcript: dict, labeller: str, model: str | None, meta: dict) -> d
         by_id = {int(l["id"]): l for l in labels if str(l.get("id", "")).isdigit() or isinstance(l.get("id"), int)}
         for s in chunk:
             parts, conf, ok = validate(by_id.get(s["id"]), s)
+            section = str((by_id.get(s["id"]) or {}).get("section") or (labelled[-1]["section"] if labelled else "")
+                          or "Other")
             if not ok:
                 issues.append(f"segment {s['id']}: label missing or split text altered; kept whole")
             total = sum(len(p["text"]) for p in parts) or 1
@@ -155,7 +161,8 @@ def segment(transcript: dict, labeller: str, model: str | None, meta: dict) -> d
             for p in parts:  # split timing proportionally to characters
                 dur = (s["end"] - s["start"]) * len(p["text"]) / total
                 labelled.append({"id": s["id"], "start": t0, "end": t0 + dur, "role": p["role"], "text": p["text"],
-                                 "confidence": conf, "asr_speaker": s["asr_speaker"], "split": len(parts) > 1})
+                                 "confidence": conf, "asr_speaker": s["asr_speaker"], "split": len(parts) > 1,
+                                 "section": section})
                 t0 += dur
         print(f"  labelled {min(i + CHUNK, len(segs))}/{len(segs)} segments", file=sys.stderr)
 
@@ -163,7 +170,7 @@ def segment(transcript: dict, labeller: str, model: str | None, meta: dict) -> d
     turns: list[dict] = []
     rank = {"low": 0, "med": 1, "high": 2}
     for p in labelled:
-        if turns and turns[-1]["role"] == p["role"] and p["start"] - turns[-1]["end"] < 8 \
+        if turns and turns[-1]["role"] == p["role"] and turns[-1]["section"] == p["section"] and p["start"] - turns[-1]["end"] < 8 \
                 and p["end"] - turns[-1]["start"] < 45:  # keep turns short so mm:ss evidence stays precise
             t = turns[-1]
             t["text"] += " " + p["text"]
@@ -176,7 +183,7 @@ def segment(transcript: dict, labeller: str, model: str | None, meta: dict) -> d
         else:
             turns.append({"turn": len(turns) + 1, "start": p["start"], "end": p["end"], "role": p["role"],
                           "text": p["text"], "confidence": p["confidence"], "asr_speaker": p["asr_speaker"],
-                          "segment_ids": [p["id"]], "was_split": p["split"]})
+                          "segment_ids": [p["id"]], "was_split": p["split"], "section": p["section"]})
 
     words = {}
     for t in turns:
@@ -188,6 +195,9 @@ def segment(transcript: dict, labeller: str, model: str | None, meta: dict) -> d
         "word_share_pct": {r: round(100 * w / tot, 1) for r, w in sorted(words.items())},
         "low_confidence_turns": sum(t["confidence"] == "low" for t in turns),
         "asr_speakers": sorted({s["asr_speaker"] for s in segs}),
+        "sections": {sec: {"start": mmss(min(t["start"] for t in turns if t["section"] == sec)),
+                           "turns": sum(t["section"] == sec for t in turns)}
+                     for sec in dict.fromkeys(t["section"] for t in turns)},
     }
     if stats["word_share_pct"].get("CUSTOMER", 0) > stats["word_share_pct"].get("COACH", 0):
         issues.append("Customer has more words than coach: unusual for a presale consult, review labels")

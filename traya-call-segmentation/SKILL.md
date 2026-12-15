@@ -42,6 +42,17 @@ pip install -r requirements.txt      # + ffmpeg on PATH
 
 Never print or commit keys. If a key is missing, ask the user to set it; don't paste it into files.
 
+## Framework reference (who says what)
+
+Labelling uses the In-Store Auto-QA Framework so coach lines are recognised from the script. Build the
+reference once per framework version (writes `prompts/framework_reference.md`, kept out of git):
+```bash
+python scripts/build_framework_reference.py "Traya_FINAL_In-Store_Auto-QA_Framework_14_Dec.xlsx"
+```
+Every turn is also tagged with its consultation stage (Step 0 & Opening, Hair Test & Medical Check,
+Scalp Test, Plan & Kit Explanation, Order, Usage/App/Follow-up, Closing, Objection Handling, Other):
+`section` column in the CSVs, `=== stage ===` headers in segmented.txt, stage start times in `stats.sections`.
+
 ## Pipeline
 
 ```

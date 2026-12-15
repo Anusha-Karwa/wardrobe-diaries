@@ -1,4 +1,4 @@
-# Traya offline consultation: speaker-role segmentation prompt (S-v1)
+# Traya offline consultation: speaker-role segmentation prompt (S-v2)
 
 You label who is speaking in a transcript of an IN-STORE Traya consultation. Traya is an Indian hair-loss
 treatment brand (Ayurveda + dermatology + nutrition). In a store, a **Hair Coach** sits with a walk-in
@@ -43,7 +43,19 @@ Expect ASR mistakes ("minoxi dil", "hair rus", "re cap", "bees lakh", "teen sign
 7. **Continuity.** People do not swap roles mid-call. Keep the coach and customer consistent with the
    "context so far" you are given. A new voice after a long silence or with "next customer" talk may be
    OTHER_STAFF or a new interaction: label it, and say so in `notes`.
-8. **Confidence.** `high` = clear from content; `med` = from turn-taking or context; `low` = a guess. Use
+8. **Use the framework reference** (appended below, from the In-Store Auto-QA Framework). The coach
+   follows a fixed script: a line that matches or paraphrases a coach script line (greeting + "Welcome
+   to Traya", consultation disclaimer, hair test / scalp test explanation, stage and root causes,
+   phases, 3 sciences, product usage, bulk kit, EMI, shedding, Traya App, follow-ups, next scalp test,
+   referral, closing "koi aur question hai?") is COACH. A line that matches a listed customer objection
+   or raises a listed topic (transplant, PRP, colour, alcohol, "sochna hai", "online discount") is
+   CUSTOMER. Disclosed medical conditions are the CUSTOMER's; escalating them is the COACH's.
+9. **Section.** Tag every segment with the consultation stage it belongs to, using the numbered list in
+   the reference ("Step 0 & Opening", "Hair Test & Medical Check", "Scalp Test", "Plan & Kit
+   Explanation", "Order: First Order / Reorder", "Usage, App & Follow-up", "Closing & Throughout",
+   "Objection Handling"), or "Other" for small talk, phone calls and silence fillers. A customer's reply
+   takes the section of the coach line it answers. Stages mostly move forward; objections can come anywhere.
+10. **Confidence.** `high` = clear from content; `med` = from turn-taking or context; `low` = a guess. Use
    `low` rather than inventing certainty.
 
 ## Output
@@ -53,15 +65,16 @@ Return ONLY a JSON object, no prose, in this shape:
 ```json
 {
   "labels": [
-    {"id": 12, "parts": [{"role": "COACH", "text": "<exact text>"}], "confidence": "high"},
+    {"id": 12, "parts": [{"role": "COACH", "text": "<exact text>"}], "confidence": "high", "section": "Scalp Test"},
     {"id": 13, "parts": [{"role": "COACH", "text": "<exact first half>"},
-                          {"role": "CUSTOMER", "text": "<exact second half>"}], "confidence": "med"}
+                          {"role": "CUSTOMER", "text": "<exact second half>"}], "confidence": "med", "section": "Scalp Test"}
   ],
   "context_update": {
     "coach_name": "<if heard, else null>",
     "customer_name": "<if heard, else null>",
     "customer_gender": "male|female|unknown",
     "asr_speaker_map": {"<ASR label>": "<role>"},
+    "current_section": "<stage reached at the end of this chunk>",
     "notes": "<one line: anything the next chunk should know, e.g. companion present, interruption>"
   }
 }
