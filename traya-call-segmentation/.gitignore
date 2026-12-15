@@ -1,0 +1,4 @@
+out/
+__pycache__/
+*.m4a
+prompts/framework_reference.md
