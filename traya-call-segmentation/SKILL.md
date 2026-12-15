@@ -34,6 +34,9 @@ against the manual audit on Convin.
 pip install -r requirements.txt      # + ffmpeg on PATH
 # Default: --provider whisper (local faster-whisper, no key; first run downloads ~1.6 GB model)
 #          --labeller claude-cli (uses your Claude Code login)
+# Gemini: --provider gemini (transcribe + speaker separation) and/or --labeller gemini.
+#   Key in env GEMINI_API_KEY, or in a cloud session as a network secret for
+#   generativelanguage.googleapis.com sent in the x-goog-api-key header (not Authorization: Bearer).
 # Optional: export DEEPGRAM_API_KEY / ASSEMBLYAI_API_KEY (better diarization), ANTHROPIC_API_KEY (--labeller claude-api)
 ```
 
@@ -55,7 +58,8 @@ recording(s) --run_batch.py--> out/<call_id>/segmented.txt|csv|json + review.csv
    python scripts/run_batch.py --audio 6373416.m4a --out out --coach "Priyanka Rathod"
    python scripts/run_batch.py --url "<signed url>" --out out
    python scripts/run_batch.py --manifest calls.csv --out out                # recordings-links sheet export
-   # --provider deepgram|assemblyai   --whisper-model large-v3|medium   --language hi
+   python scripts/run_batch.py --audio recordings/ --out out --provider gemini --labeller gemini   # all Gemini
+   # --provider gemini|deepgram|assemblyai  --gemini-model gemini-2.5-pro   --whisper-model large-v3|medium   --language hi
    # --only 6373416   --force (redo all)   --relabel (keep transcript, redo labels after a prompt change)
    ```
    Existing LeadVision transcript (no audio needed):

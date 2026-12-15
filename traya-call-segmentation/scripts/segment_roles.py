@@ -4,6 +4,7 @@ splitting ASR segments that contain a turn change, then merge into turns.
 Labellers (--labeller):
   claude-api  Anthropic API (env ANTHROPIC_API_KEY). Model via --model (default claude-sonnet-5-5).
   claude-cli  Claude Code in headless mode (`claude -p`), uses your Claude Code login. No API key needed.
+  gemini      Gemini API (env GEMINI_API_KEY or proxy). Model via --model (default gemini-2.5-pro).
   heuristic   Keyword baseline, no LLM. Only for smoke tests; do not use for QA.
 
 Usage:
@@ -13,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -55,6 +55,15 @@ def call_claude_cli(system: str, user: str, model: str | None) -> str:
     if r.returncode:
         raise RuntimeError(r.stderr[-2000:])
     return r.stdout
+
+
+def call_llm(labeller: str, system: str, user: str, model: str | None) -> str:
+    if labeller == "claude-api":
+        return call_claude_api(system, user, model or "claude-sonnet-5-5")
+    if labeller == "gemini":
+        from gemini import call_gemini
+        return call_gemini(system, user, model)
+    return call_claude_cli(system, user, model)
 
 
 def parse_json(text: str) -> dict:
@@ -132,8 +141,7 @@ def segment(transcript: dict, labeller: str, model: str | None, meta: dict) -> d
             labels = heuristic_labels(chunk)
         else:
             user = build_user_msg(chunk, labelled[-CONTEXT:], ctx, meta)
-            call = (lambda: parse_json(call_claude_api(system, user, model or "claude-sonnet-5-5"))) \
-                if labeller == "claude-api" else (lambda: parse_json(call_claude_cli(system, user, model)))
+            call = lambda: parse_json(call_llm(labeller, system, user, model))  # noqa: E731
             resp = retry(call, tries=3, wait=3)
             labels = resp.get("labels", [])
             ctx.update({k: v for k, v in (resp.get("context_update") or {}).items() if v})
@@ -192,7 +200,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--transcript", required=True, help="transcript.json (normalised) or a raw provider/LeadVision file")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--labeller", default="claude-cli", choices=["claude-api", "claude-cli", "heuristic"])
+    ap.add_argument("--labeller", default="claude-cli", choices=["claude-cli", "gemini", "claude-api", "heuristic"])
     ap.add_argument("--model")
     ap.add_argument("--call-id")
     ap.add_argument("--coach")

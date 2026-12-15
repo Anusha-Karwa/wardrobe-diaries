@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from common import mmss, retry  # noqa: E402
-from segment_roles import call_claude_api, call_claude_cli, parse_json  # noqa: E402
+from segment_roles import call_llm, parse_json  # noqa: E402
 
 COLS = {
     "call_id": ["call id", "call_id", "convin call id"],
@@ -114,7 +114,7 @@ def main():
     ap.add_argument("--out", default="out")
     ap.add_argument("--qa-prompt", help="your auto-QA prompt file; replaces the built-in instructions "
                                         "(the JSON output format above is still appended)")
-    ap.add_argument("--labeller", default="claude-cli", choices=["claude-cli", "claude-api"])
+    ap.add_argument("--labeller", default="claude-cli", choices=["claude-cli", "gemini", "claude-api"])
     ap.add_argument("--model")
     ap.add_argument("--only")
     ap.add_argument("--force", action="store_true")
@@ -144,8 +144,7 @@ def main():
             user = (f"CALL {cid} | coach: {res['meta'].get('coach') or params[0].get('coach') or '?'}\n\n"
                     f"AUDIT PARAMETERS:\n{plist}\n\nTRANSCRIPT (speaker-labelled):\n{transcript_text(res)}")
             print(f"== {cid}: checking {len(params)} parameters", file=sys.stderr)
-            call = (lambda: parse_json(call_claude_api(system, user, a.model or "claude-sonnet-5-5"))) \
-                if a.labeller == "claude-api" else (lambda: parse_json(call_claude_cli(system, user, a.model)))
+            call = lambda: parse_json(call_llm(a.labeller, system, user, a.model))  # noqa: E731
             model_out = retry(call, tries=3, wait=3)
             cache.write_text(json.dumps(model_out, ensure_ascii=False, indent=1), encoding="utf-8")
         by_key = {r.get("param_key"): r for r in model_out.get("results", [])}

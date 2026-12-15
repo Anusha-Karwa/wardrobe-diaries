@@ -70,10 +70,11 @@ def main():
     src.add_argument("--url", nargs="+", help="signed recording URL(s)")
     src.add_argument("--manifest", help="CSV/XLSX export of the recordings sheet")
     ap.add_argument("--out", default="out")
-    ap.add_argument("--provider", default="whisper", choices=["whisper", "deepgram", "assemblyai"])
+    ap.add_argument("--provider", default="whisper", choices=["whisper", "gemini", "deepgram", "assemblyai"])
     ap.add_argument("--whisper-model", default="large-v3-turbo")
-    ap.add_argument("--labeller", default="claude-cli", choices=["claude-api", "claude-cli", "heuristic"])
-    ap.add_argument("--model", help="Claude model for labelling (default: CLI default / claude-sonnet-5-5)")
+    ap.add_argument("--gemini-model", help="Gemini model for --provider gemini (default gemini-2.5-pro)")
+    ap.add_argument("--labeller", default="claude-cli", choices=["claude-cli", "gemini", "claude-api", "heuristic"])
+    ap.add_argument("--model", help="labelling model (Claude or Gemini, per --labeller)")
     ap.add_argument("--language", help="force ASR language (hi, en, te...). Default auto")
     ap.add_argument("--coach", help="coach name, when running on --audio/--url")
     ap.add_argument("--only", help="comma-separated call IDs")
@@ -121,7 +122,8 @@ def main():
                         row["status"] = "url_expired"; summary.append(row); continue
                     print(f"== {cid}: transcribing ({a.provider})", file=sys.stderr)
                     tr = transcribe(a.provider, cid, d, url=None if file else url, file=file,
-                                    language=a.language, whisper_model=a.whisper_model)
+                                    language=a.language, whisper_model=a.whisper_model,
+                                    gemini_model=a.gemini_model)
                 if not tr["segments"]:
                     row["status"] = "empty_transcript"; summary.append(row); continue
                 print(f"== {cid}: labelling {len(tr['segments'])} segments ({a.labeller})", file=sys.stderr)
