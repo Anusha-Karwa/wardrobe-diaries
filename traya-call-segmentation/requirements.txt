@@ -1,0 +1,5 @@
+requests>=2.31
+numpy>=1.24
+faster-whisper>=1.1   # --provider whisper (default, local, no API key). Also needs ffmpeg on PATH.
+anthropic>=0.40       # only for --labeller claude-api
+openpyxl>=3.1         # only for .xlsx manifests
